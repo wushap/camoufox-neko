@@ -1,0 +1,119 @@
+name: Build, Smoke-Test & Publish Image
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read pinned upstream versions
+        id: vers
+        run: |
+          echo "neko_tag=$(jq -r '.neko.tag' versions.json)" >> "$GITHUB_OUTPUT"
+          echo "fox_repo=$(jq -r '.camoufox.repo' versions.json)" >> "$GITHUB_OUTPUT"
+          echo "fox_tag=$(jq -r '.camoufox.tag' versions.json)" >> "$GITHUB_OUTPUT"
+          echo "js_ver=$(jq -r '.camoufox_js.version' versions.json)" >> "$GITHUB_OUTPUT"
+          echo "node_ver=$(jq -r '.node.version' versions.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local image for smoke testing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          tags: camoufox-neko:ci-test
+          build-args: |
+            CAMOUFOX_REPO=${{ steps.vers.outputs.fox_repo }}
+            CAMOUFOX_TAG=${{ steps.vers.outputs.fox_tag }}
+            CAMOUFOX_JS_VERSION=${{ steps.vers.outputs.js_ver }}
+            NODE_VERSION=${{ steps.vers.outputs.node_ver }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Dual-mode container smoke test (BiDi -> Pure -> BiDi)
+        run: |
+          docker run -d --name ci-camoufox-neko \
+            --shm-size=2g \
+            -p 127.0.0.1:8080:8080 \
+            -p 127.0.0.1:9223:19222 \
+            -e BIDI_PORT=9223 \
+            -e CAMOUFOX_PROXY=direct \
+            -e CAMOUFOX_GEOIP=0 \
+            -e NEKO_WEBRTC_NAT1TO1=127.0.0.1 \
+            -e NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD=admin \
+            camoufox-neko:ci-test
+
+          trap 'docker logs ci-camoufox-neko || true; docker rm -f ci-camoufox-neko || true' EXIT
+
+          echo "Waiting for Neko /health..."
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health
+
+          sleep 6
+          echo "=== Supervisor status ==="
+          docker exec ci-camoufox-neko supervisorctl -c /etc/neko/supervisord.conf status
+
+          echo "=== Verify default BiDi mode ==="
+          BIDI_JSON="$(docker exec ci-camoufox-neko camoufox-mode status)"
+          echo "$BIDI_JSON"
+          echo "$BIDI_JSON" | jq -e '.active_mode == "bidi" and .bidi_port_listening == "yes"'
+
+          echo "=== Switch to zero-protocol Pure mode ==="
+          PURE_JSON="$(docker exec ci-camoufox-neko camoufox-mode pure)"
+          echo "$PURE_JSON"
+          echo "$PURE_JSON" | jq -e '.active_mode == "pure" and .bidi_port_listening == "no" and .rdp_port_listening == "no"'
+
+          echo "=== Switch back to BiDi mode ==="
+          BACK_JSON="$(docker exec ci-camoufox-neko camoufox-mode bidi)"
+          echo "$BACK_JSON"
+          echo "$BACK_JSON" | jq -e '.active_mode == "bidi" and .bidi_port_listening == "yes"'
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push tested image to GHCR
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vers.outputs.fox_tag }}-${{ steps.vers.outputs.neko_tag }}
+          build-args: |
+            CAMOUFOX_REPO=${{ steps.vers.outputs.fox_repo }}
+            CAMOUFOX_TAG=${{ steps.vers.outputs.fox_tag }}
+            CAMOUFOX_JS_VERSION=${{ steps.vers.outputs.js_ver }}
+            NODE_VERSION=${{ steps.vers.outputs.node_ver }}
+          cache-from: type=gha

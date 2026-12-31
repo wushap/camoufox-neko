@@ -1,0 +1,52 @@
+name: Track Upstream Releases (Neko & Camoufox/Camoucat)
+
+on:
+  schedule:
+    # Check daily at 02:00 UTC
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-upstreams:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Query upstream releases & apply version bumps
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x scripts/check-updates.sh
+          ./scripts/check-updates.sh --apply
+
+      - name: Create or update Upstream Sync Pull Request
+        if: steps.check.outputs.changed == '1'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: chore/upstream-sync
+          delete-branch: true
+          commit-message: "chore(deps): sync upstreams (neko ${{ steps.check.outputs.new_neko }}, camoucat ${{ steps.check.outputs.new_fox }}, camoufox-js ${{ steps.check.outputs.new_js }})"
+          title: "chore(deps): sync upstream Neko & Camoufox/Camoucat releases"
+          body: |
+            Automated upstream version sync detected new release(s):
+
+            | Upstream | Previous | Latest | Release Notes |
+            | :--- | :--- | :--- | :--- |
+            | `m1k1o/neko` | `${{ steps.check.outputs.cur_neko }}` | `${{ steps.check.outputs.new_neko }}` | https://github.com/m1k1o/neko/releases/tag/${{ steps.check.outputs.new_neko }} |
+            | `daijro/camoucat` | `${{ steps.check.outputs.cur_fox }}` | `${{ steps.check.outputs.new_fox }}` | https://github.com/daijro/camoucat/releases/tag/${{ steps.check.outputs.new_fox }} |
+            | `camoufox-js` (npm) | `${{ steps.check.outputs.cur_js }}` | `${{ steps.check.outputs.new_js }}` | https://www.npmjs.com/package/camoufox-js |
+
+            ### Verification Checklist
+            - [ ] CI Docker build passes (`ci-build.yml`)
+            - [ ] Automated smoke test verifies `neko /health`, `camoufox-bidi` startup, and `camoufox-mode pure` zero-port switch
+            - [ ] Confirm `gen-camoufox-env.mjs` properties compatibility if Camoufox major version changed
+          labels: |
+            dependencies
+            automated

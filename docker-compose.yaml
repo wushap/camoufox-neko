@@ -1,0 +1,43 @@
+services:
+  camoufox-neko:
+    build:
+      context: .
+      dockerfile: ${DOCKERFILE:-Dockerfile}
+    image: ${IMAGE_NAME:-camoufox-neko:159-v3}
+    container_name: ${CONTAINER_NAME:-camoufox-neko-local}
+    restart: unless-stopped
+    shm_size: "2gb"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${NEKO_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${NEKO_MUX_PORT:-59000}:${NEKO_MUX_PORT:-59000}/udp"
+      - "127.0.0.1:${NEKO_MUX_PORT:-59000}:${NEKO_MUX_PORT:-59000}/tcp"
+      - "127.0.0.1:${BIDI_HOST_PORT:-9223}:19222"
+      - "127.0.0.1:${RDP_HOST_PORT:-16001}:16000"
+    environment:
+      # Upstream proxy (auto-rewritten to host.docker.internal inside gen-camoufox-env.mjs)
+      CAMOUFOX_PROXY: "${CAMOUFOX_PROXY:-http://host.docker.internal:7897}"
+      CAMOUFOX_DOWNLOAD_DIR: "/exchange/downloads"
+      CAMOUFOX_HUMANIZE: "1"
+      # Align internal BiDi port with host-exposed port so Firefox RemoteAgent Host check passes
+      BIDI_PORT: "${BIDI_HOST_PORT:-9223}"
+
+      # Neko v3 single-port WebRTC MUX (WSL2 friendly)
+      NEKO_WEBRTC_UDPMUX: "${NEKO_MUX_PORT:-59000}"
+      NEKO_WEBRTC_TCPMUX: "${NEKO_MUX_PORT:-59000}"
+      NEKO_WEBRTC_NAT1TO1: "${NEKO_NAT1TO1:-127.0.0.1}"
+
+      # Neko screen, auth & API capture
+      NEKO_DESKTOP_SCREEN: "${NEKO_SCREEN:-1920x1080@30}"
+      NEKO_CAPTURE_SCREENCAST_ENABLED: "true"
+      NEKO_SESSION_IMPLICIT_HOSTING: "true"
+      NEKO_MEMBER_MULTIUSER_USER_PASSWORD: "${NEKO_USER_PASSWORD:-neko}"
+      NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD: "${NEKO_ADMIN_PASSWORD:-admin}"
+    volumes:
+      - "profile_data:/profile"
+      - "${EXCHANGE_DIR:-./exchange}:/exchange"
+
+volumes:
+  profile_data:
+    name: ${PROFILE_VOLUME:-camoufox-neko-profile}

@@ -1,0 +1,17 @@
+# Runtime & local secrets / machine-specific config
+.env
+.env.runtime
+.env.local
+
+# Local captures & file exchange
+test-shots/
+exchange/
+*.jpg
+*.jpeg
+*.png
+*.log
+
+# Node & OS junk
+node_modules/
+.DS_Store
+Thumbs.db

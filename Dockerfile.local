@@ -1,0 +1,64 @@
+# Fast local build: reuses an existing local Camoufox image instead of re-downloading ~1.7GB.
+# Usage: DOCKERFILE=Dockerfile.local BUILD_FLAG=1 ./up.sh
+ARG CAMOUFOX_SRC=camoufox-bidi:159.0-beta.44-novnc
+ARG NEKO_BASE_IMAGE=ghcr.io/m1k1o/neko/base:latest
+
+FROM ${CAMOUFOX_SRC} AS camoufox_src
+FROM ${NEKO_BASE_IMAGE}
+
+USER root
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        openbox \
+        x11-xserver-utils \
+        libdbus-glib-1-2 \
+        libxt6t64 \
+        libpci3 \
+        libasound2t64 \
+        libatk1.0-0t64 \
+        libatk-bridge2.0-0t64 \
+        libcups2t64 \
+        libdrm2 \
+        libgbm1 \
+        libpango-1.0-0 \
+        libpangocairo-1.0-0 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxfixes3 \
+        libxshmfence1 \
+        fontconfig \
+        jq \
+        procps \
+        iproute2 \
+        net-tools; \
+    apt-get clean -y; \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
+COPY --from=camoufox_src --chown=neko:neko /opt/camoufox-cache/camoufox /opt/camoufox-cache/camoufox
+COPY --from=camoufox_src /app/node_modules /app/node_modules
+COPY --from=camoufox_src /app/package.json /app/package.json
+COPY --from=camoufox_src /usr/local/bin/node /usr/local/bin/node
+
+COPY container/proxy-relay.js /usr/local/bin/proxy-relay.js
+COPY container/tcp-forward.js /usr/local/bin/tcp-forward.js
+COPY container/gen-camoufox-env.mjs /usr/local/bin/gen-camoufox-env.mjs
+COPY container/camoufox-launch.sh /usr/local/bin/camoufox-launch.sh
+COPY container/camoufox-mode.sh /usr/local/bin/camoufox-mode
+COPY container/openbox.xml /etc/neko/openbox.xml
+COPY container/supervisord-camoufox.conf /etc/neko/supervisord/camoufox.conf
+
+RUN chmod +x /usr/local/bin/camoufox-launch.sh /usr/local/bin/camoufox-mode && \
+    mkdir -p /profile /exchange/downloads /var/log/neko && \
+    chown -R neko:neko /profile /exchange /var/log/neko
+
+ENV CAMOUFOX_INSTALL_DIR=/opt/camoufox-cache/camoufox \
+    CAMOFOX_PROFILE_DIR=/profile \
+    BIDI_PORT=9222 \
+    BIDI_PROXY_PORT=19222 \
+    RDP_PORT=6000 \
+    RDP_PROXY_PORT=16000 \
+    NEKO_CAPTURE_SCREENCAST_ENABLED=true \
+    NEKO_DESKTOP_SCREEN=1920x1080@30
